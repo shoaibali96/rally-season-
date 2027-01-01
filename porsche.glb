@@ -1,0 +1,87 @@
+# make_porsche.py
+# pip install trimesh pillow numpy
+
+import numpy as np
+from PIL import Image
+import trimesh
+
+IMAGE_PATH = "porsche.jpg"
+OUTPUT_PATH = "porsche_game.glb"
+
+img = Image.open(IMAGE_PATH).convert("RGB")
+W, H = img.size
+
+front_img = img.crop((0, 0, W//2, H//2))
+back_img  = img.crop((W//2, 0, W, H//2))
+side_img  = img.crop((0, H//2, W, H))
+left_img  = side_img.transpose(Image.FLIP_LEFT_RIGHT)
+roof_img  = Image.new("RGB", (512, 512), (185, 188, 192))
+bottom_img = Image.new("RGB", (512, 512), (30, 30, 30))
+
+# --- Saari images ko 1 bari texture (atlas) mein jodo ---
+# Atlas 2048x1024: upar front/back/side, neeche left/roof/bottom
+atlas = Image.new("RGB", (2048, 1024))
+tiles = [front_img, back_img, side_img, left_img, roof_img, bottom_img]
+
+for i, tile in enumerate(tiles):
+    x = (i % 3) * 682
+    y = (i // 3) * 512
+    atlas.paste(tile.resize((682, 512)), (x, y))
+
+def uv_for_tile(i):
+    # tile number se UV coordinates nikalo
+    col, row = i % 3, i // 3
+    u0 = col * 682 / 2048
+    u1 = (col * 682 + 682) / 2048
+    # GLB mein V ulta hota hai, is liye ye hisaab hai
+    v1 = 1.0 - (row * 512 / 1024)
+    v0 = 1.0 - ((row * 512 + 512) / 1024)
+    return [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+
+# --- Band box banao, Porsche ke size ka ---
+L, Wd, Ht = 4.52, 1.85, 1.30
+x, y, z = Wd/2, Ht, L/2   # y 0 se shuru, taake car zameen pe khari ho
+
+# Har face ke 4 points, bahir ki taraf munh karke
+faces_def = [
+    # front (+Z), tile 0
+    ([(-x,0,z),(x,0,z),(x,y,z),(-x,y,z)], 0),
+    # back (-Z), tile 1
+    ([(x,0,-z),(-x,0,-z),(-x,y,-z),(x,y,-z)], 1),
+    # right (+X), tile 2
+    ([(x,0,z),(x,0,-z),(x,y,-z),(x,y,z)], 2),
+    # left (-X), tile 3
+    ([(-x,0,-z),(-x,0,z),(-x,y,z),(-x,y,-z)], 3),
+    # top (+Y), tile 4
+    ([(-x,y,z),(x,y,z),(x,y,-z),(-x,y,-z)], 4),
+    # bottom (-Y), tile 5
+    ([(-x,0,-z),(x,0,-z),(x,0,z),(-x,0,z)], 5),
+]
+
+vertices, faces, uvs = [], [], []
+for verts, tile in faces_def:
+    base = len(vertices)
+    vertices.extend(verts)
+    uvs.extend(uv_for_tile(tile))
+    faces.append([base, base+1, base+2])
+    faces.append([base, base+2, base+3])
+
+material = trimesh.visual.material.PBRMaterial(
+    baseColorTexture=atlas,
+    roughnessFactor=0.5,
+    metallicFactor=0.0,
+    doubleSided=False
+)
+
+mesh = trimesh.Trimesh(
+    vertices=np.array(vertices, dtype=np.float64),
+    faces=np.array(faces),
+    visual=trimesh.visual.TextureVisuals(
+        uv=np.array(uvs, dtype=np.float64), material=material
+    ),
+    process=False
+)
+mesh.fix_normals()
+
+mesh.export(OUTPUT_PATH)
+print("Done:", OUTPUT_PATH)
